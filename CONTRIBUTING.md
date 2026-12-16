@@ -16,4 +16,4 @@
 
 ## Releasing
 
-Bump `version` in the package's `package.json`, merge, then push a tag: `cli-v0.2.0` or `playwright-reporter-v0.2.0`. The Release workflow publishes it to npm. After a CLI release, move the `v1` tag so `uses: ballaritechnologies/testersplaybook@v1` stays current.
+Bump `version` in the package's `package.json`, merge, then push a tag: `cli-v0.2.0` or `playwright-reporter-v0.2.0`. The Release workflow stages it on npm; a maintainer approves it under **Staged Packages** on npmjs.com (2FA required). After a CLI release, move the `v1` tag so `uses: ballaritechnologies/testersplaybook@v1` stays current.

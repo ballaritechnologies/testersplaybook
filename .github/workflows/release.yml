@@ -1,7 +1,9 @@
-# Publishes a package when its tag is pushed:
+# Stages a package on npm when its tag is pushed:
 #   cli-v0.1.0                  -> @testersplaybook/cli
 #   playwright-reporter-v0.1.0  -> @testersplaybook/playwright-reporter
-# npm provenance links each published version to this workflow run.
+# A maintainer then approves it (with 2FA) under Staged Packages on npmjs.com,
+# so CI never needs a token that can publish on its own. npm provenance links
+# each version to this workflow run.
 name: Release
 
 on:
@@ -29,10 +31,12 @@ jobs:
           test -d "packages/$pkg" || { echo "No packages/$pkg"; exit 1; }
           test "$(node -p "require('./packages/$pkg/package.json').version")" = "$version" || { echo "packages/$pkg/package.json is not $version"; exit 1; }
           echo "PKG=$pkg" >> "$GITHUB_ENV"
+      # Staged publishing needs npm 11.15 or later.
+      - run: npm install -g npm@11
       - run: npm ci
       - run: npm run build
       - run: npm test
-      - run: npm publish --provenance --access public
+      - run: npm stage publish --provenance --access public
         working-directory: packages/${{ env.PKG }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
