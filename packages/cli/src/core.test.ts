@@ -1,0 +1,94 @@
+import { describe, it, expect } from "vitest";
+import { COMMENT_MARKER, confirmCode, cursorConfig, detectFormat, detectFramework, renderComment, runRefFrom, upsertSection, workflowFor, type Verdict } from "./core";
+
+describe("detectFormat", () => {
+    it("tells JUnit, CTRF and our payload apart by content", () => {
+        expect(detectFormat('  <?xml version="1.0"?><testsuites/>')).toBe("junit");
+        expect(detectFormat(JSON.stringify({ results: { tool: { name: "x" }, tests: [] } }))).toBe("ctrf");
+        expect(detectFormat(JSON.stringify({ results: [{ externalId: "a", status: "passed" }] }))).toBe("tpb");
+        expect(() => detectFormat("{}")).toThrow(/no results/);
+        expect(() => detectFormat("not a report")).toThrow(/neither XML/);
+    });
+});
+
+describe("runRefFrom", () => {
+    it("matches the Playwright reporter's run id so both land in one run", () => {
+        expect(runRefFrom({ GITHUB_RUN_ID: "9", GITHUB_RUN_ATTEMPT: "2" })).toBe("gh-9-2");
+        expect(runRefFrom({ TPB_RUN_ID: "mine", GITHUB_RUN_ID: "9" })).toBe("mine");
+        expect(runRefFrom({}, "explicit")).toBe("explicit");
+        expect(() => runRefFrom({})).toThrow(/No run id/);
+    });
+});
+
+const verdict = (overrides: Partial<Verdict> = {}): Verdict => ({
+    projectId: "p1",
+    testRunId: "r1",
+    build: "gh-9-1",
+    completed: true,
+    verdict: "fail",
+    blocking: true,
+    gate: { mode: "block", protected: "all" },
+    protectedCount: 3,
+    passed: 1,
+    failed: [{ testCaseId: "c1", title: "Expired card | refused", filePath: "e2e/pay.spec.ts", testName: "TC-1: refuses", reason: "Failed." }],
+    missing: [{ testCaseId: "c2", title: "Refund", filePath: "e2e/refund.spec.ts", testName: "TC-2: refunds", reason: "" }],
+    stale: [],
+    flaky: [],
+    unlinked: { count: 7, sample: ["a", "b", "c", "d", "e", "f"] },
+    ...overrides,
+});
+
+describe("renderComment", () => {
+    it("lists what happened to each approved behaviour, then the unlinked tests", () => {
+        const md = renderComment(verdict(), "https://app.example/");
+        expect(md.startsWith(COMMENT_MARKER)).toBe(true);
+        expect(md).toContain("**1/3** protected tests passed · gate: **block** · **this blocks the merge**");
+        expect(md).toContain("| Failed | Expired card \\| refused | `e2e/pay.spec.ts` › TC-1: refuses |");
+        expect(md).toContain("| Missing or skipped | Refund |");
+        expect(md).toContain("**7 tests not linked to any case**: `a`, `b`, `c`, `d`, `e`, …");
+        expect(md).toContain("(https://app.example/projects/p1/test-runs/r1)");
+    });
+
+    it("stays short for a clean run", () => {
+        const md = renderComment(verdict({ verdict: "pass", blocking: false, passed: 3, failed: [], missing: [], unlinked: { count: 0, sample: [] } }));
+        expect(md).not.toContain("| Behaviour |");
+        expect(md).toContain("all protected tests passed");
+    });
+});
+
+describe("init", () => {
+    it("detects the framework and writes a workflow that reports and checks", () => {
+        expect(detectFramework({ devDependencies: { "@playwright/test": "1" , vitest: "1" } })).toBe("playwright");
+        expect(detectFramework({ devDependencies: { jest: "29" } })).toBe("jest");
+        expect(detectFramework(null)).toBe("other");
+        const yml = workflowFor("vitest", "https://app.example");
+        expect(yml).toContain("--outputFile.junit=results.xml");
+        expect(yml).toContain("npx -y @testersplaybook/cli report results.xml --complete");
+        expect(yml).toContain("npx -y @testersplaybook/cli check --comment");
+        expect(yml).toContain("pull-requests: write");
+        expect(yml).toContain("TPB_URL: https://app.example");
+    });
+});
+
+describe("connect helpers", () => {
+    it("shows the first 8 hex digits as the confirm code", () => {
+        expect(confirmCode("ab12cd34ef")).toBe("AB12-CD34");
+    });
+
+    it("adds our server to Cursor's config and keeps the others", () => {
+        const out = JSON.parse(cursorConfig(JSON.stringify({ mcpServers: { other: { url: "x" } } }), "https://t/api/mcp/mcp", "tp_1"));
+        expect(out.mcpServers.other).toEqual({ url: "x" });
+        expect(out.mcpServers.testersplaybook).toEqual({ url: "https://t/api/mcp/mcp", headers: { Authorization: "Bearer tp_1" } });
+        expect(JSON.parse(cursorConfig(null, "u", "t")).mcpServers.testersplaybook.url).toBe("u");
+    });
+
+    it("replaces our section on a re-run and leaves the rest of the file alone", () => {
+        const first = upsertSection("# My rules\n", "guide v1");
+        expect(first).toContain("# My rules\n\n<!-- testersplaybook:start -->\nguide v1\n");
+        const second = upsertSection(first + "more\n", "guide v2");
+        expect(second).not.toContain("guide v1");
+        expect(second).toContain("guide v2");
+        expect(second.startsWith("# My rules")).toBe(true);
+        expect(second.endsWith("more\n")).toBe(true);
+    });
+});

@@ -1,0 +1,63 @@
+# @testersplaybook/cli
+
+Agents write the code. Tests you approved decide if it ships.
+
+`tpb` sends your test results to [TestersPlaybook](https://testersplaybook.com) and fails the build when an **approved behaviour** breaks: a test linked to an approved case fails, is skipped, or quietly disappears from the run.
+
+```bash
+npx -y @testersplaybook/cli connect   # connects your AI agent to a project
+npx -y @testersplaybook/cli init      # writes .github/workflows/testersplaybook.yml
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `tpb report <file> [--run <id>] [--name <name>] [--complete]` | Sends JUnit XML, a [CTRF](https://ctrf.io) report, or a TestersPlaybook JSON payload. The format is read from the file's content. |
+| `tpb check [--run <id>] [--comment] [--json]` | Prints the run's verdict. Exits `1` when the project's gate is set to **block** and the verdict is fail. `--comment` posts (or updates) one comment on the pull request. |
+| `tpb init [--force]` | Detects Playwright, Vitest, Jest or Cypress from `package.json` and writes a GitHub Actions workflow. |
+| `tpb connect [--client claude-code\|cursor\|other] [--project <id>]` | Connects your AI agent to a project. Opens the browser so you can approve, then adds the MCP server and its token, and writes the test-writing guide (`.claude/skills/testersplaybook/SKILL.md`, or `.cursor/rules/` and `AGENTS.md`). Needs no `TPB_TOKEN`. |
+
+## Environment
+
+| Variable | |
+|---|---|
+| `TPB_TOKEN` | A **CI** token: Integrations → Automation → Access tokens. Required for `report` and `check`. |
+| `TPB_URL` | Defaults to `https://testersplaybook.com`. |
+| `TPB_RUN_ID` | Overrides the run id. In GitHub Actions it defaults to `gh-<run id>-<attempt>`, the same id the Playwright reporter uses, so both land in one run. |
+| `GITHUB_TOKEN` | Only for `check --comment`; the job needs `pull-requests: write`. |
+
+## The verdict
+
+| | |
+|---|---|
+| **fail** | A protected test failed, was skipped, or is missing (earlier runs reported it; this one didn't) |
+| **warn** | A case changed since its test was linked, or a test passed only on retry |
+| **pending** | The run hasn't been closed (`--complete`) and nothing failed yet |
+| **pass** | Everything else |
+
+The gate defaults to **warn**, so `check` never fails your build until a project owner switches it to **block**.
+
+## GitHub Action
+
+The repository's [`action.yml`](../../action.yml) wraps `report` and `check --comment`:
+
+```yaml
+- uses: ballaritechnologies/testersplaybook@v1
+  if: always()
+  with:
+    results: results.xml
+    token: ${{ secrets.TPB_TOKEN }}
+```
+
+## How `connect` keeps the token safe
+
+The token is generated on your machine. Only its SHA-256 hash goes into the approval link, so the token never appears in a URL, the clipboard or shell history. The browser and the terminal show the same short code, so you can tell the request is yours. Claude Code stores the server at local scope, which keeps it on this machine and out of the repository. For Cursor, `.cursor/mcp.json` is added to `.gitignore` (which is created if the repository has none).
+
+## Privacy
+
+`tpb` talks to `TPB_URL` and, with `--comment`, to the GitHub API. Nothing else, and no telemetry. It sends test names, statuses, durations and error messages from the results file you give it; never your source code.
+
+## License
+
+MIT

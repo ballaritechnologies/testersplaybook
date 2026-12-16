@@ -1,0 +1,44 @@
+{
+  "name": "@testersplaybook/cli",
+  "version": "0.1.0",
+  "description": "Report test results to TestersPlaybook and fail the build when approved behaviours break.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "tpb": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run build"
+  },
+  "engines": {
+    "node": ">=18.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ballaritechnologies/testersplaybook.git",
+    "directory": "packages/cli"
+  },
+  "keywords": [
+    "testing",
+    "ci",
+    "junit",
+    "ctrf",
+    "playwright",
+    "test-management",
+    "testersplaybook"
+  ],
+  "homepage": "https://github.com/ballaritechnologies/testersplaybook/tree/main/packages/cli#readme",
+  "bugs": {
+    "url": "https://github.com/ballaritechnologies/testersplaybook/issues"
+  }
+}

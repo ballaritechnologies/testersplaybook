@@ -1,0 +1,38 @@
+# Publishes a package when its tag is pushed:
+#   cli-v0.1.0                  -> @testersplaybook/cli
+#   playwright-reporter-v0.1.0  -> @testersplaybook/playwright-reporter
+# npm provenance links each published version to this workflow run.
+name: Release
+
+on:
+  push:
+    tags: ["cli-v*", "playwright-reporter-v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - name: Find the package from the tag
+        run: |
+          pkg="${GITHUB_REF_NAME%-v*}"
+          version="${GITHUB_REF_NAME##*-v}"
+          test -d "packages/$pkg" || { echo "No packages/$pkg"; exit 1; }
+          test "$(node -p "require('./packages/$pkg/package.json').version")" = "$version" || { echo "packages/$pkg/package.json is not $version"; exit 1; }
+          echo "PKG=$pkg" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm publish --provenance --access public
+        working-directory: packages/${{ env.PKG }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

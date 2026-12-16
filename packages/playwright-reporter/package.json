@@ -1,0 +1,44 @@
+{
+  "name": "@testersplaybook/playwright-reporter",
+  "version": "0.1.0",
+  "description": "Report Playwright results to TestersPlaybook so each run updates the matching test cases.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run build"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.40.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ballaritechnologies/testersplaybook.git",
+    "directory": "packages/playwright-reporter"
+  },
+  "keywords": [
+    "playwright",
+    "reporter",
+    "testersplaybook",
+    "test-management",
+    "ci"
+  ],
+  "homepage": "https://github.com/ballaritechnologies/testersplaybook/tree/main/packages/playwright-reporter#readme",
+  "bugs": {
+    "url": "https://github.com/ballaritechnologies/testersplaybook/issues"
+  }
+}

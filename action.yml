@@ -1,0 +1,56 @@
+name: TestersPlaybook
+description: Report test results to TestersPlaybook and comment on the pull request with what happened to the approved behaviours.
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  results:
+    description: Results file (JUnit XML, CTRF JSON, or a TestersPlaybook payload)
+    required: true
+  token:
+    description: TestersPlaybook CI token (store it as a secret)
+    required: true
+  url:
+    description: TestersPlaybook URL
+    default: https://testersplaybook.com
+  run:
+    description: Run id; defaults to gh-<run id>-<attempt>
+    default: ""
+  comment:
+    description: Post one comment on the pull request
+    default: "true"
+  github-token:
+    description: Token used to post the comment
+    default: ${{ github.token }}
+  cli-version:
+    description: Version of @testersplaybook/cli to run
+    default: "0"
+
+runs:
+  using: composite
+  steps:
+    # Inputs reach the shell as environment variables, never pasted into the
+    # script, so a crafted value can't run commands.
+    - name: Report results
+      shell: bash
+      run: npx -y "@testersplaybook/cli@$CLI_VERSION" report "$RESULTS" --complete
+      env:
+        CLI_VERSION: ${{ inputs.cli-version }}
+        RESULTS: ${{ inputs.results }}
+        TPB_URL: ${{ inputs.url }}
+        TPB_TOKEN: ${{ inputs.token }}
+        TPB_RUN_ID: ${{ inputs.run }}
+    - name: Check approved behaviours
+      shell: bash
+      run: |
+        args=()
+        if [ "$COMMENT" = "true" ]; then args+=(--comment); fi
+        npx -y "@testersplaybook/cli@$CLI_VERSION" check "${args[@]}"
+      env:
+        CLI_VERSION: ${{ inputs.cli-version }}
+        COMMENT: ${{ inputs.comment }}
+        TPB_URL: ${{ inputs.url }}
+        TPB_TOKEN: ${{ inputs.token }}
+        TPB_RUN_ID: ${{ inputs.run }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
