@@ -13,9 +13,9 @@ npx -y @testersplaybook/cli init      # writes .github/workflows/testersplaybook
 
 | Command | What it does |
 |---|---|
-| `tpb report <file> [--run <id>] [--name <name>] [--complete]` | Sends JUnit XML, a [CTRF](https://ctrf.io) report, or a TestersPlaybook JSON payload. The format is read from the file's content. |
+| `tpb report <file> [--run <id>] [--name <name>] [--complete]` | Sends JUnit XML, a [CTRF](https://ctrf.io) report, or a TestersPlaybook JSON payload. The format is read from the file's content. A JUnit or CTRF file can be up to 5 MB, a TestersPlaybook payload up to 1 MB; send a larger suite as several files to the same run. |
 | `tpb check [--run <id>] [--comment] [--json]` | Prints the run's verdict. Exits `1` when the project's gate is set to **block** and the verdict is fail. `--comment` posts (or updates) one comment on the pull request. |
-| `tpb init [--force]` | Detects Playwright, Vitest, Jest or Cypress from `package.json` and writes a GitHub Actions workflow. |
+| `tpb init [--force]` | Detects Playwright, Vitest, Jest or Cypress from `package.json` and writes a GitHub Actions workflow for pull requests and pushes to your default branch. |
 | `tpb connect [--client claude-code\|cursor\|other] [--project <id>]` | Connects your AI agent to a project. Opens the browser so you can approve, then adds the MCP server and its token, and writes the test-writing guide (`.claude/skills/testersplaybook/SKILL.md`, or `.cursor/rules/` and `AGENTS.md`). Needs no `TPB_TOKEN`. |
 
 ## Environment
@@ -37,6 +37,8 @@ npx -y @testersplaybook/cli init      # writes .github/workflows/testersplaybook
 | **pass** | Everything else |
 
 The gate defaults to **warn**, so `check` never fails your build until a project owner switches it to **block**.
+
+**block** makes `check` exit `1`. For that to stop a merge, GitHub must require the check: Settings → Branches → a rule for your default branch → require status checks → pick the job (`test` in the workflow `tpb init` writes).
 
 ## GitHub Action
 

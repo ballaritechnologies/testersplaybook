@@ -22,6 +22,17 @@ export function detectFormat(content: string): Format {
     throw new Error("JSON file has no results: expected a CTRF report (results.tests) or a TestersPlaybook payload (results[])");
 }
 
+const MB = 1024 * 1024;
+/** What the server accepts in one request. Report files get more room, because their sender can't batch them. */
+const MAX_BYTES: Record<Format, number> = { junit: 5 * MB, ctrf: 5 * MB, tpb: MB };
+
+/** Why this file is too big to send, or null when it fits. */
+export function tooLarge(format: Format, bytes: number): string | null {
+    const max = MAX_BYTES[format];
+    if (bytes <= max) return null;
+    return `The results file is ${(bytes / MB).toFixed(1)} MB; the limit is ${max / MB} MB per request. Write several smaller files and send each with 'tpb report' to the same run, with --complete only on the last`;
+}
+
 /**
  * The CI build the results belong to. Same rule as the Playwright reporter,
  * so a reporter and a later `tpb check` in the same job agree on the run.
@@ -80,7 +91,7 @@ export function renderComment(v: Verdict, appUrl?: string): string {
         COMMENT_MARKER,
         `### ${HEADLINE[v.verdict]}`,
         "",
-        `**${v.passed}/${v.protectedCount}** protected tests passed · gate: **${v.gate.mode}**${v.blocking ? " · **this blocks the merge**" : ""}`,
+        `**${v.passed}/${v.protectedCount}** protected tests passed · gate: **${v.gate.mode}**${v.blocking ? " · **this fails the check**" : ""}`,
     ];
     if (rows.length) lines.push("", "| | Behaviour | Test |", "|---|---|---|", ...rows);
     if (v.unlinked.count) {
@@ -128,7 +139,7 @@ const TEST_STEP: Record<Framework, string> = {
 };
 
 /** The GitHub Actions workflow `tpb init` writes. */
-export function workflowFor(framework: Framework, appUrl: string): string {
+export function workflowFor(framework: Framework, appUrl: string, defaultBranch = "main"): string {
     return `# Written by 'tpb init'. Reports test results to TestersPlaybook and comments
 # on the pull request with what happened to the approved behaviours.
 name: TestersPlaybook
@@ -136,7 +147,7 @@ name: TestersPlaybook
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [${JSON.stringify(defaultBranch)}]
 
 permissions:
   contents: read

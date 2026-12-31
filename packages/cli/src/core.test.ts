@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { COMMENT_MARKER, confirmCode, cursorConfig, detectFormat, detectFramework, renderComment, runRefFrom, upsertSection, workflowFor, type Verdict } from "./core";
+import { COMMENT_MARKER, confirmCode, cursorConfig, detectFormat, detectFramework, renderComment, runRefFrom, tooLarge, upsertSection, workflowFor, type Verdict } from "./core";
 
 describe("detectFormat", () => {
     it("tells JUnit, CTRF and our payload apart by content", () => {
@@ -8,6 +8,17 @@ describe("detectFormat", () => {
         expect(detectFormat(JSON.stringify({ results: [{ externalId: "a", status: "passed" }] }))).toBe("tpb");
         expect(() => detectFormat("{}")).toThrow(/no results/);
         expect(() => detectFormat("not a report")).toThrow(/neither XML/);
+    });
+});
+
+describe("tooLarge", () => {
+    it("allows each format up to the server's limit, and says what to do past it", () => {
+        const MB = 1024 * 1024;
+        expect(tooLarge("junit", 5 * MB)).toBeNull();
+        expect(tooLarge("ctrf", 5 * MB)).toBeNull();
+        expect(tooLarge("tpb", MB)).toBeNull();
+        expect(tooLarge("tpb", MB + 1)).toMatch(/limit is 1 MB/);
+        expect(tooLarge("junit", 11.7 * MB)).toMatch(/is 11\.7 MB; the limit is 5 MB per request.*--complete only on the last/);
     });
 });
 
@@ -42,7 +53,7 @@ describe("renderComment", () => {
     it("lists what happened to each approved behaviour, then the unlinked tests", () => {
         const md = renderComment(verdict(), "https://app.example/");
         expect(md.startsWith(COMMENT_MARKER)).toBe(true);
-        expect(md).toContain("**1/3** protected tests passed · gate: **block** · **this blocks the merge**");
+        expect(md).toContain("**1/3** protected tests passed · gate: **block** · **this fails the check**");
         expect(md).toContain("| Failed | Expired card \\| refused | `e2e/pay.spec.ts` › TC-1: refuses |");
         expect(md).toContain("| Missing or skipped | Refund |");
         expect(md).toContain("**7 tests not linked to any case**: `a`, `b`, `c`, `d`, `e`, …");
@@ -67,6 +78,8 @@ describe("init", () => {
         expect(yml).toContain("npx -y @testersplaybook/cli check --comment");
         expect(yml).toContain("pull-requests: write");
         expect(yml).toContain("TPB_URL: https://app.example");
+        expect(yml).toContain('branches: ["main"]');
+        expect(workflowFor("vitest", "https://app.example", "master")).toContain('branches: ["master"]');
     });
 });
 

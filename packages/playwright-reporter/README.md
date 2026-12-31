@@ -15,10 +15,11 @@ export default defineConfig({
 });
 ```
 
-Set two secrets in CI:
+Set one secret in CI:
 
-- `TPB_URL`: your TestersPlaybook address, e.g. `https://testersplaybook.com` (not `www.`: the reporter does not follow redirects, which would drop the token)
 - `TPB_TOKEN`: a **CI token** from Integrations → Automation → Access tokens (agent tokens are refused)
+
+Results go to `https://testersplaybook.com`. Set `TPB_URL` only to send them somewhere else (not to `www.`: the reporter does not follow redirects, which would drop the token).
 
 ## How tests match test cases
 
@@ -34,14 +35,14 @@ A result updates a case when the case's externalId matches exactly. Matching by 
 
 | Option | Env | Default |
 |---|---|---|
-| `url` | `TPB_URL` | none |
+| `url` | `TPB_URL` | `https://testersplaybook.com` |
 | `token` | `TPB_TOKEN` | none |
 | `runId` | `TPB_RUN_ID` | the CI build id (GitHub, GitLab, Jenkins), so all shards land in one run |
 | `runName` | `TPB_RUN_NAME` | `Playwright <runId>` |
 | `complete` | none | `true`, which closes the run when this process ends. In a sharded run (`--shard`) it defaults to `false`, so later shards can still report; the run closes after 24h idle. |
 | `environment` | `TPB_ENVIRONMENT` | none |
 
-Retried tests report only their final attempt. Large runs are split into batches under the 1 MB request limit. If a batch fails, the reporter logs a warning, keeps sending the rest, and your test run's result is unchanged.
+Retried tests report only their final attempt. Large runs are split into batches under the 1 MB limit for this kind of request (a JUnit or CTRF report file sent whole can be up to 5 MB). If a batch fails, the reporter logs a warning, keeps sending the rest, and your test run's result is unchanged.
 
 ## JUnit alternative
 
@@ -52,7 +53,7 @@ npx playwright test --reporter=junit
 curl -sS --fail-with-body -X POST -H "Content-Type: application/xml" \
   -H "Authorization: Bearer $TPB_TOKEN" \
   --data-binary @test-results/junit.xml \
-  "$TPB_URL/api/v1/results?run=$GITHUB_RUN_ID&complete=true"
+  "https://testersplaybook.com/api/v1/results?run=$GITHUB_RUN_ID&complete=true"
 ```
 
 A test named `TC-42: ...` reports against the case whose externalId is `TC-42`. See `tpb_get_ci_setup` in the MCP tools for the same instructions generated for your project.

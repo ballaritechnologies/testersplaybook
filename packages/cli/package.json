@@ -1,6 +1,6 @@
 {
   "name": "@testersplaybook/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Report test results to TestersPlaybook and fail the build when approved behaviours break.",
   "license": "MIT",
   "type": "module",
