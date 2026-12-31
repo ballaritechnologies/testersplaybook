@@ -6,7 +6,7 @@ branding:
 
 inputs:
   results:
-    description: Results file (JUnit XML, CTRF JSON, or a TestersPlaybook payload)
+    description: Results file (JUnit XML, CTRF JSON, or a TestersPlaybook payload). For several, use a glob such as results/*.xml, or one path per line
     required: true
   token:
     description: TestersPlaybook CI token (store it as a secret)
@@ -34,7 +34,10 @@ runs:
     # script, so a crafted value can't run commands.
     - name: Report results
       shell: bash
-      run: npx -y "@testersplaybook/cli@$CLI_VERSION" report "$RESULTS" --complete
+      run: |
+        # Unquoted on purpose: globs expand, and only line breaks separate paths.
+        IFS=$'\n'
+        npx -y "@testersplaybook/cli@$CLI_VERSION" report $RESULTS --complete
       env:
         CLI_VERSION: ${{ inputs.cli-version }}
         RESULTS: ${{ inputs.results }}

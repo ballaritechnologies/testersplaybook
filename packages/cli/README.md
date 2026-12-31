@@ -13,7 +13,7 @@ npx -y @testersplaybook/cli init      # writes .github/workflows/testersplaybook
 
 | Command | What it does |
 |---|---|
-| `tpb report <file> [--run <id>] [--name <name>] [--complete]` | Sends JUnit XML, a [CTRF](https://ctrf.io) report, or a TestersPlaybook JSON payload. The format is read from the file's content. A JUnit or CTRF file can be up to 5 MB, a TestersPlaybook payload up to 1 MB; send a larger suite as several files to the same run. |
+| `tpb report <file...> [--run <id>] [--name <name>] [--complete]` | Sends JUnit XML, [CTRF](https://ctrf.io) reports, or a TestersPlaybook JSON payload. The format is read from each file's content. Pass several files to send them to one run: `tpb report results/*.xml --complete`. Each JUnit or CTRF file can be up to 5 MB; a TestersPlaybook payload can be any size, and is sent in parts. |
 | `tpb check [--run <id>] [--comment] [--json]` | Prints the run's verdict. Exits `1` when the project's gate is set to **block** and the verdict is fail. `--comment` posts (or updates) one comment on the pull request. |
 | `tpb init [--force]` | Detects Playwright, Vitest, Jest or Cypress from `package.json` and writes a GitHub Actions workflow for pull requests and pushes to your default branch. |
 | `tpb connect [--client claude-code\|cursor\|other] [--project <id>]` | Connects your AI agent to a project. Opens the browser so you can approve, then adds the MCP server and its token, and writes the test-writing guide (`.claude/skills/testersplaybook/SKILL.md`, or `.cursor/rules/` and `AGENTS.md`). Needs no `TPB_TOKEN`. |
@@ -26,6 +26,14 @@ npx -y @testersplaybook/cli init      # writes .github/workflows/testersplaybook
 | `TPB_URL` | Defaults to `https://testersplaybook.com`. |
 | `TPB_RUN_ID` | Overrides the run id. In GitHub Actions it defaults to `gh-<run id>-<attempt>`, the same id the Playwright reporter uses, so both land in one run. |
 | `GITHUB_TOKEN` | Only for `check --comment`; the job needs `pull-requests: write`. |
+
+## Naming tests
+
+Start a test's name with its case id, for example `TC-42: user can reset password`. Describe blocks around it are fine. In Jest set `JEST_JUNIT_TITLE="{title}"`, and in Cypress pass `testCaseSwitchClassnameAndName=true` to the JUnit reporter, so the report carries the test's own name. `tpb init` sets both for you.
+
+## Pull requests from forks
+
+GitHub doesn't give secrets to pull requests from forks, so there is no `TPB_TOKEN`. `report` and `check` print a warning and exit `0` there. The test step still fails the job when a test fails, but the gate is not applied, so run the suite on a branch of your own before merging a fork's changes if you rely on it. Anywhere else, a missing token is an error.
 
 ## The verdict
 

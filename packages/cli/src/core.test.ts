@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { COMMENT_MARKER, confirmCode, cursorConfig, detectFormat, detectFramework, renderComment, runRefFrom, tooLarge, upsertSection, workflowFor, type Verdict } from "./core";
+import { COMMENT_MARKER, confirmCode, cursorConfig, detectFormat, detectFramework, isForkPullRequest, renderComment, runRefFrom, splitPayload, tooLarge, upsertSection, workflowFor, type Verdict } from "./core";
 
 describe("detectFormat", () => {
     it("tells JUnit, CTRF and our payload apart by content", () => {
@@ -12,13 +12,45 @@ describe("detectFormat", () => {
 });
 
 describe("tooLarge", () => {
-    it("allows each format up to the server's limit, and says what to do past it", () => {
+    it("allows a report up to the server's limit, and says what to do past it", () => {
         const MB = 1024 * 1024;
-        expect(tooLarge("junit", 5 * MB)).toBeNull();
-        expect(tooLarge("ctrf", 5 * MB)).toBeNull();
-        expect(tooLarge("tpb", MB)).toBeNull();
-        expect(tooLarge("tpb", MB + 1)).toMatch(/limit is 1 MB/);
-        expect(tooLarge("junit", 11.7 * MB)).toMatch(/is 11\.7 MB; the limit is 5 MB per request.*--complete only on the last/);
+        expect(tooLarge("results.xml", 5 * MB)).toBeNull();
+        expect(tooLarge("results.xml", 11.7 * MB)).toMatch(/^results\.xml is 11\.7 MB; the limit is 5 MB per file.*results\/\*\.xml --complete$/);
+    });
+});
+
+describe("splitPayload", () => {
+    const results = (count: number, error = "") => Array.from({ length: count }, (_, i) => ({ externalId: `t${i}`, status: "failed", error }));
+
+    it("sends a small payload whole", () => {
+        expect(splitPayload({ results: results(2) }, true)).toEqual([{ results: results(2), complete: true }]);
+        expect(splitPayload({ results: results(2) }, false)).toEqual([{ results: results(2) }]);
+    });
+
+    it("splits by count, keeps the run fields and closes the run only on the last part", () => {
+        const parts = splitPayload({ projectExternalRunId: "r", results: results(2001) } as { results: unknown[] }, true);
+        expect(parts.map((p) => (p.results as unknown[]).length)).toEqual([1000, 1000, 1]);
+        expect(parts.map((p) => p.complete)).toEqual([undefined, undefined, true]);
+        expect(parts.every((p) => p.projectExternalRunId === "r")).toBe(true);
+    });
+
+    it("keeps every part under the server's 1 MB limit, losing nothing", () => {
+        const parts = splitPayload({ results: results(700, "é".repeat(2000)) }, true);
+        expect(parts.length).toBeGreaterThan(1);
+        for (const p of parts) expect(Buffer.byteLength(JSON.stringify(p))).toBeLessThan(1024 * 1024);
+        expect(parts.flatMap((p) => p.results as unknown[])).toHaveLength(700);
+    });
+});
+
+describe("isForkPullRequest", () => {
+    const pr = (head: unknown) => ({ pull_request: { head: { repo: head }, base: { repo: { full_name: "acme/shop" } } } });
+
+    it("is true only for a pull request whose branch lives in another repository", () => {
+        expect(isForkPullRequest(pr({ full_name: "someone/shop" }))).toBe(true);
+        expect(isForkPullRequest(pr(null))).toBe(true);
+        expect(isForkPullRequest(pr({ full_name: "acme/shop" }))).toBe(false);
+        expect(isForkPullRequest({ ref: "refs/heads/main" })).toBe(false);
+        expect(isForkPullRequest(null)).toBe(false);
     });
 });
 
@@ -80,6 +112,12 @@ describe("init", () => {
         expect(yml).toContain("TPB_URL: https://app.example");
         expect(yml).toContain('branches: ["main"]');
         expect(workflowFor("vitest", "https://app.example", "master")).toContain('branches: ["master"]');
+    });
+
+    it("has Cypress write one file per spec, named by the test's own title, and sends them all", () => {
+        const yml = workflowFor("cypress", "https://app.example");
+        expect(yml).toContain("mochaFile=results/[hash].xml,testCaseSwitchClassnameAndName=true");
+        expect(yml).toContain("npx -y @testersplaybook/cli report results/*.xml --complete");
     });
 });
 

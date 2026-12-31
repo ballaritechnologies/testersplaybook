@@ -23,14 +23,48 @@ export function detectFormat(content: string): Format {
 }
 
 const MB = 1024 * 1024;
-/** What the server accepts in one request. Report files get more room, because their sender can't batch them. */
-const MAX_BYTES: Record<Format, number> = { junit: 5 * MB, ctrf: 5 * MB, tpb: MB };
+/** What the server accepts for one JUnit or CTRF file. */
+const MAX_REPORT_BYTES = 5 * MB;
 
-/** Why this file is too big to send, or null when it fits. */
-export function tooLarge(format: Format, bytes: number): string | null {
-    const max = MAX_BYTES[format];
-    if (bytes <= max) return null;
-    return `The results file is ${(bytes / MB).toFixed(1)} MB; the limit is ${max / MB} MB per request. Write several smaller files and send each with 'tpb report' to the same run, with --complete only on the last`;
+/** Why this JUnit or CTRF file is too big to send, or null when it fits. */
+export function tooLarge(file: string, bytes: number): string | null {
+    if (bytes <= MAX_REPORT_BYTES) return null;
+    return `${file} is ${(bytes / MB).toFixed(1)} MB; the limit is ${MAX_REPORT_BYTES / MB} MB per file. Have your test runner write several files and pass them all: tpb report results/*.xml --complete`;
+}
+
+/** The server takes 1000 results and 1 MB per payload; the size leaves headroom for the fields around the results. */
+const MAX_BATCH = 1000;
+const MAX_BATCH_BYTES = 900_000;
+
+/** Splits a TestersPlaybook payload into requests the server accepts. Only the last one closes the run. */
+export function splitPayload(payload: { results: unknown[] }, complete: boolean): Record<string, unknown>[] {
+    const { results, ...base } = payload;
+    const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+    const batches: unknown[][] = [[]];
+    let bytes = size(base);
+    for (const result of results) {
+        const batch = batches[batches.length - 1];
+        const next = size(result) + 1;
+        if (batch.length && (batch.length === MAX_BATCH || bytes + next > MAX_BATCH_BYTES)) {
+            batches.push([result]);
+            bytes = size(base) + next;
+        } else {
+            batch.push(result);
+            bytes += next;
+        }
+    }
+    return batches.map((batch, i) => ({ ...base, results: batch, ...(complete && i === batches.length - 1 ? { complete: true } : {}) }));
+}
+
+/**
+ * Whether a GitHub event is a pull request from another repository. GitHub
+ * gives those runs no secrets, so a missing token there is not a setup mistake.
+ */
+export function isForkPullRequest(event: unknown): boolean {
+    type Side = { repo?: { full_name?: string } | null };
+    const pr = (event as { pull_request?: { head?: Side; base?: Side } } | null)?.pull_request;
+    // head.repo is null once the fork has been deleted.
+    return !!pr?.base?.repo?.full_name && pr.head?.repo?.full_name !== pr.base.repo.full_name;
 }
 
 /**
@@ -132,7 +166,8 @@ const TEST_STEP: Record<Framework, string> = {
           JEST_JUNIT_OUTPUT_NAME: results.xml
           JEST_JUNIT_TITLE: "{title}"`,
     cypress: `      - name: Run tests
-        run: npx cypress run --reporter junit --reporter-options "mochaFile=results.xml"`,
+        # One file per spec ([hash]), and the test's own title as its name, so a "TC-42:" prefix is found.
+        run: npx cypress run --reporter junit --reporter-options "mochaFile=results/[hash].xml,testCaseSwitchClassnameAndName=true"`,
     other: `      - name: Run tests
         # Write JUnit XML to results.xml, or a CTRF report and point 'tpb report' at it.
         run: npm test`,
@@ -168,7 +203,7 @@ jobs:
 ${TEST_STEP[framework]}
       - name: Report results
         if: always()
-        run: npx -y @testersplaybook/cli report results.xml --complete
+        run: npx -y @testersplaybook/cli report ${framework === "cypress" ? "results/*.xml" : "results.xml"} --complete
       - name: Check approved behaviours
         if: always()
         run: npx -y @testersplaybook/cli check --comment
