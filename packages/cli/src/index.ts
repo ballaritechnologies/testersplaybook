@@ -2,7 +2,7 @@
 /**
  * tpb: report test results to TestersPlaybook and gate on approved behaviours.
  *
- *   tpb report <file> [--run <id>] [--name <run name>] [--complete]
+ *   tpb report <file...> [--run <id>] [--name <run name>] [--complete]
  *   tpb check [--run <id>] [--comment] [--json]
  *   tpb init [--force]
  *   tpb connect [--client claude-code|cursor|other] [--project <id>]
@@ -16,7 +16,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname } from "node:path";
 import { parseArgs } from "node:util";
-import { COMMENT_MARKER, confirmCode, cursorConfig, detectFormat, detectFramework, renderComment, runRefFrom, upsertSection, workflowFor, type Verdict } from "./core.js";
+import { COMMENT_MARKER, confirmCode, cursorConfig, detectFormat, detectFramework, isForkPullRequest, renderComment, runRefFrom, splitPayload, tooLarge, upsertSection, workflowFor, type Verdict } from "./core.js";
 
 // The apex, not www: fetch drops Authorization when www redirects to it.
 const DEFAULT_URL = "https://testersplaybook.com";
@@ -43,23 +43,52 @@ async function api(path: string, init: RequestInit = {}) {
     return body;
 }
 
-async function report(file: string | undefined, opts: { run?: string; name?: string; complete?: boolean }) {
-    if (!file) fail("Usage: tpb report <results file> [--run <id>] [--name <name>] [--complete]");
-    const content = await readFile(file, "utf8").catch(() => fail(`Can't read ${file}`));
-    const format = detectFormat(content);
+/** True, with a warning, when there's no token because this is a pull request from a fork. */
+async function skippedOnFork() {
+    const path = process.env.GITHUB_EVENT_PATH;
+    if (process.env.TPB_TOKEN || !path) return false;
+    const event = await readFile(path, "utf8").then(JSON.parse).catch(() => null);
+    if (!isForkPullRequest(event)) return false;
+    console.log("::warning title=TestersPlaybook::Skipped: GitHub doesn't share secrets with pull requests from forks, so there is no TPB_TOKEN. Nothing was reported or checked.");
+    return true;
+}
+
+async function report(files: string[], opts: { run?: string; name?: string; complete?: boolean }) {
+    if (!files.length) fail("Usage: tpb report <results file...> [--run <id>] [--name <name>] [--complete]");
     const run = runRefFrom(process.env, opts.run);
 
-    const query = new URLSearchParams({ run });
-    if (opts.name) query.set("name", opts.name);
-    if (opts.complete) query.set("complete", "true");
-    const body = format === "tpb" ? JSON.stringify({ ...JSON.parse(content), projectExternalRunId: run, ...(opts.complete ? { complete: true } : {}) }) : content;
+    // Every file is read and checked before anything is sent, so a bad one can't leave half a run behind.
+    const requests: { path: string; type: string; body: string }[] = [];
+    const formats = new Set<string>();
+    for (const [i, file] of files.entries()) {
+        const content = await readFile(file, "utf8").catch(() => fail(`Can't read ${file}`));
+        const format = detectFormat(content);
+        formats.add(format);
+        // Closing the run refuses anything sent after it, so only the last file does.
+        const complete = !!opts.complete && i === files.length - 1;
+        if (format === "tpb") {
+            const { complete: own, ...payload } = JSON.parse(content);
+            const whole = { ...payload, projectExternalRunId: run, ...(opts.name ? { runName: opts.name } : {}) };
+            const closes = complete || (own === true && i === files.length - 1);
+            for (const part of splitPayload(whole, closes)) {
+                requests.push({ path: "/api/v1/results", type: "application/json", body: JSON.stringify(part) });
+            }
+            continue;
+        }
+        const problem = tooLarge(file, Buffer.byteLength(content));
+        if (problem) fail(problem);
+        const query = new URLSearchParams({ run, ...(opts.name ? { name: opts.name } : {}), ...(complete ? { complete: "true" } : {}) });
+        requests.push({ path: `/api/v1/results?${query}`, type: format === "junit" ? "application/xml" : "application/json", body: content });
+    }
 
-    const r = await api(`/api/v1/results${format === "tpb" ? "" : `?${query}`}`, {
-        method: "POST",
-        headers: { "Content-Type": format === "junit" ? "application/xml" : "application/json" },
-        body,
-    });
-    console.log(`tpb: sent ${r.received} results (${format}) to run ${run}: ${r.linked} linked to cases, ${r.unlinked} not linked${r.completed ? ", run closed" : ""}.`);
+    const total = { received: 0, linked: 0, unlinked: 0 };
+    let closed = false;
+    for (const { path, type, body } of requests) {
+        const r = await api(path, { method: "POST", headers: { "Content-Type": type }, body });
+        for (const key of ["received", "linked", "unlinked"] as const) total[key] += Number(r[key]) || 0;
+        closed = !!r.completed;
+    }
+    console.log(`tpb: sent ${total.received} results (${[...formats].join(", ")}) to run ${run}: ${total.linked} linked to cases, ${total.unlinked} not linked${closed ? ", run closed" : ""}.`);
 }
 
 async function check(opts: { run?: string; comment?: boolean; json?: boolean }) {
@@ -104,20 +133,29 @@ async function postComment(markdown: string) {
     if (!res.ok) console.warn(`tpb: couldn't post the comment (${res.status}); does the job have pull-requests: write?`);
 }
 
+/** The remote's default branch as this clone knows it; "main" when it doesn't. */
+function defaultBranch() {
+    const r = spawnSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { encoding: "utf8" });
+    return (r.status === 0 && r.stdout.trim().replace(/^origin\//, "")) || "main";
+}
+
 async function init(opts: { force?: boolean }) {
     const pkg = await readFile("package.json", "utf8").then(JSON.parse).catch(() => null);
     const framework = detectFramework(pkg);
     const path = ".github/workflows/testersplaybook.yml";
     if (!opts.force && (await access(path).then(() => true, () => false))) fail(`${path} exists; pass --force to overwrite`);
     await mkdir(".github/workflows", { recursive: true });
-    await writeFile(path, workflowFor(framework, (process.env.TPB_URL || DEFAULT_URL).replace(/\/+$/, "")));
-    console.log(`tpb: wrote ${path} for ${framework === "other" ? "your test runner (edit the test step)" : framework}.
+    const branch = defaultBranch();
+    await writeFile(path, workflowFor(framework, (process.env.TPB_URL || DEFAULT_URL).replace(/\/+$/, ""), branch));
+    console.log(`tpb: wrote ${path} for ${framework === "other" ? "your test runner (edit the test step)" : framework}. It runs on pull requests and on pushes to ${branch}.
 
 Next:
   1. In TestersPlaybook: Integrations → Automation → Access tokens → create a CI token.
   2. In GitHub: Settings → Secrets and variables → Actions → add it as TPB_TOKEN.
   3. Name tests after their case: "TC-42: user can reset password", so results reach the case.
-  4. Push a branch and open a pull request.`);
+  4. Push a branch and open a pull request.
+  5. To stop bad merges, set the gate to Block in TestersPlaybook, then in GitHub: Settings → Branches →
+     add a rule for ${branch} that requires the "test" check. Without the rule, the check fails but the merge stays possible.`);
 }
 
 type ConnectInfo = { projectId: string; projectName: string; mcpUrl: string; skill: string; guide: string };
@@ -237,15 +275,15 @@ const { positionals, values } = parseArgs({
 
 const [command, ...rest] = positionals;
 const commands: Record<string, () => Promise<void>> = {
-    report: () => report(rest[0], values),
-    check: () => check(values),
+    report: async () => void ((await skippedOnFork()) || (await report(rest, values))),
+    check: async () => void ((await skippedOnFork()) || (await check(values))),
     init: () => init(values),
     connect: () => connect(values),
 };
 
 if (!command || values.help || !commands[command]) {
     console.log(`Usage:
-  tpb report <file> [--run <id>] [--name <name>] [--complete]   send JUnit XML, CTRF or a TestersPlaybook payload
+  tpb report <file...> [--run <id>] [--name <name>] [--complete]   send JUnit XML, CTRF or a TestersPlaybook payload
   tpb check [--run <id>] [--comment] [--json]                    the run's verdict; exits 1 when the gate blocks
   tpb init [--force]                                             write a GitHub Actions workflow
   tpb connect [--client claude-code|cursor|other] [--project <id>]   connect your AI agent (approve in the browser)

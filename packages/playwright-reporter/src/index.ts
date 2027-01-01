@@ -3,8 +3,11 @@ import http from "node:http";
 import https from "node:https";
 import { cleanError, externalIdFor, isFatalIngestStatus, runRefFrom, shouldComplete, statusFor, toPayloads, type TpbResult } from "./core.js";
 
+// The apex, not www: www redirects, and a redirect would drop the token.
+const DEFAULT_URL = "https://testersplaybook.com";
+
 export type TestersPlaybookReporterOptions = {
-    /** Your TestersPlaybook URL, e.g. https://testersplaybook.com (not www: a redirect would drop the token). Defaults to TPB_URL. */
+    /** Your TestersPlaybook URL, e.g. https://testersplaybook.com (not www: a redirect would drop the token). Defaults to TPB_URL, then https://testersplaybook.com. */
     url?: string;
     /** A CI token (Integrations → Automation → Access tokens). Defaults to TPB_TOKEN. Keep it in a CI secret. */
     token?: string;
@@ -67,10 +70,10 @@ export default class TestersPlaybookReporter implements Reporter {
     }
 
     async onEnd() {
-        const url = (this.options.url ?? process.env.TPB_URL)?.replace(/\/+$/, "");
+        const url = (this.options.url || process.env.TPB_URL || DEFAULT_URL).replace(/\/+$/, "");
         const token = this.options.token ?? process.env.TPB_TOKEN;
-        if (!url || !token) {
-            console.warn("[testersplaybook] TPB_URL or TPB_TOKEN not set — results not reported.");
+        if (!token) {
+            console.warn("[testersplaybook] TPB_TOKEN not set — results not reported.");
             return;
         }
         // The token rides in a header. Never send it over a plain connection

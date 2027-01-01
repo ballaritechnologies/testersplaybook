@@ -22,6 +22,51 @@ export function detectFormat(content: string): Format {
     throw new Error("JSON file has no results: expected a CTRF report (results.tests) or a TestersPlaybook payload (results[])");
 }
 
+const MB = 1024 * 1024;
+/** What the server accepts for one JUnit or CTRF file. */
+const MAX_REPORT_BYTES = 5 * MB;
+
+/** Why this JUnit or CTRF file is too big to send, or null when it fits. */
+export function tooLarge(file: string, bytes: number): string | null {
+    if (bytes <= MAX_REPORT_BYTES) return null;
+    return `${file} is ${(bytes / MB).toFixed(1)} MB; the limit is ${MAX_REPORT_BYTES / MB} MB per file. Have your test runner write several files and pass them all: tpb report results/*.xml --complete`;
+}
+
+/** The server takes 1000 results and 1 MB per payload; the size leaves headroom for the fields around the results. */
+const MAX_BATCH = 1000;
+const MAX_BATCH_BYTES = 900_000;
+
+/** Splits a TestersPlaybook payload into requests the server accepts. Only the last one closes the run. */
+export function splitPayload(payload: { results: unknown[] }, complete: boolean): Record<string, unknown>[] {
+    const { results, ...base } = payload;
+    const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+    const batches: unknown[][] = [[]];
+    let bytes = size(base);
+    for (const result of results) {
+        const batch = batches[batches.length - 1];
+        const next = size(result) + 1;
+        if (batch.length && (batch.length === MAX_BATCH || bytes + next > MAX_BATCH_BYTES)) {
+            batches.push([result]);
+            bytes = size(base) + next;
+        } else {
+            batch.push(result);
+            bytes += next;
+        }
+    }
+    return batches.map((batch, i) => ({ ...base, results: batch, ...(complete && i === batches.length - 1 ? { complete: true } : {}) }));
+}
+
+/**
+ * Whether a GitHub event is a pull request from another repository. GitHub
+ * gives those runs no secrets, so a missing token there is not a setup mistake.
+ */
+export function isForkPullRequest(event: unknown): boolean {
+    type Side = { repo?: { full_name?: string } | null };
+    const pr = (event as { pull_request?: { head?: Side; base?: Side } } | null)?.pull_request;
+    // head.repo is null once the fork has been deleted.
+    return !!pr?.base?.repo?.full_name && pr.head?.repo?.full_name !== pr.base.repo.full_name;
+}
+
 /**
  * The CI build the results belong to. Same rule as the Playwright reporter,
  * so a reporter and a later `tpb check` in the same job agree on the run.
@@ -80,7 +125,7 @@ export function renderComment(v: Verdict, appUrl?: string): string {
         COMMENT_MARKER,
         `### ${HEADLINE[v.verdict]}`,
         "",
-        `**${v.passed}/${v.protectedCount}** protected tests passed · gate: **${v.gate.mode}**${v.blocking ? " · **this blocks the merge**" : ""}`,
+        `**${v.passed}/${v.protectedCount}** protected tests passed · gate: **${v.gate.mode}**${v.blocking ? " · **this fails the check**" : ""}`,
     ];
     if (rows.length) lines.push("", "| | Behaviour | Test |", "|---|---|---|", ...rows);
     if (v.unlinked.count) {
@@ -121,14 +166,15 @@ const TEST_STEP: Record<Framework, string> = {
           JEST_JUNIT_OUTPUT_NAME: results.xml
           JEST_JUNIT_TITLE: "{title}"`,
     cypress: `      - name: Run tests
-        run: npx cypress run --reporter junit --reporter-options "mochaFile=results.xml"`,
+        # One file per spec ([hash]), and the test's own title as its name, so a "TC-42:" prefix is found.
+        run: npx cypress run --reporter junit --reporter-options "mochaFile=results/[hash].xml,testCaseSwitchClassnameAndName=true"`,
     other: `      - name: Run tests
         # Write JUnit XML to results.xml, or a CTRF report and point 'tpb report' at it.
         run: npm test`,
 };
 
 /** The GitHub Actions workflow `tpb init` writes. */
-export function workflowFor(framework: Framework, appUrl: string): string {
+export function workflowFor(framework: Framework, appUrl: string, defaultBranch = "main"): string {
     return `# Written by 'tpb init'. Reports test results to TestersPlaybook and comments
 # on the pull request with what happened to the approved behaviours.
 name: TestersPlaybook
@@ -136,7 +182,7 @@ name: TestersPlaybook
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [${JSON.stringify(defaultBranch)}]
 
 permissions:
   contents: read
@@ -157,7 +203,7 @@ jobs:
 ${TEST_STEP[framework]}
       - name: Report results
         if: always()
-        run: npx -y @testersplaybook/cli report results.xml --complete
+        run: npx -y @testersplaybook/cli report ${framework === "cypress" ? "results/*.xml" : "results.xml"} --complete
       - name: Check approved behaviours
         if: always()
         run: npx -y @testersplaybook/cli check --comment

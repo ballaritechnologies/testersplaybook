@@ -1,6 +1,6 @@
 {
   "name": "@testersplaybook/playwright-reporter",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Report Playwright results to TestersPlaybook so each run updates the matching test cases.",
   "license": "MIT",
   "type": "module",
